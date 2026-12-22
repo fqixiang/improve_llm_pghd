@@ -35,3 +35,4 @@ data/processed/markdown/*
 # writing scripts and resulting docx files
 output/
 scripts/
+/data/raw

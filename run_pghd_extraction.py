@@ -32,7 +32,7 @@ def main():
     # Check if markdown files exist
     if not markdown_path.exists() or not list(markdown_path.glob("*.md")):
         print("Error: No markdown files found!")
-        print(f"Please run 'python run_pdf_to_markdown.py' first to convert PDFs.")
+        print(f"Please run 'uv run python run_pdf_to_markdown.py' first to convert PDFs.")
         return
     
     print("=" * 60)

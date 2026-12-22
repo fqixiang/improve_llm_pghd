@@ -1,105 +1,93 @@
 """Analysis utilities for rule-based PGHD extraction results."""
 
 from pathlib import Path
-from typing import List, Optional
 import pandas as pd
 
 
-def count_term_frequencies(
-    results_file: Path,
-    keywords: Optional[List[str]] = None
-) -> pd.DataFrame:
-    """
-    Count the frequency of each matched term in the extraction results.
-    
-    Args:
-        results_file: Path to the extraction results (parquet or csv)
-        keywords: Optional list of specific keywords to count. If None, counts all terms.
-    
-    Returns:
-        DataFrame with columns: term, unique_papers, paragraph_count, sorted by unique_papers descending
-    """
-    # Read results file
+def _load_results(results_file: Path) -> pd.DataFrame:
+    """Read extraction results from a parquet or csv file."""
     if results_file.suffix == '.parquet':
-        df = pd.read_parquet(results_file)
-    else:
-        df = pd.read_csv(results_file)
-    
-    # Filter out rows with no matches
-    df_matched = df[df['matched_terms'].notna()].copy()
-    
-    # Create a list to store term data
-    term_data = []
-    
-    # Process each row to extract terms and associated paper IDs
-    for _, row in df_matched.iterrows():
-        paper_id = row['paper_pdf_id']
-        terms_str = row['matched_terms']
-        
-        # Split by comma and strip whitespace
-        terms = [term.strip() for term in terms_str.split(',')]
-        
-        for term in terms:
-            term_data.append({'term': term, 'paper_id': paper_id})
-    
-    # Create DataFrame from term data
-    term_df = pd.DataFrame(term_data)
-    
+        return pd.read_parquet(results_file)
+    return pd.read_csv(results_file)
+
+
+def _explode_terms(df: pd.DataFrame) -> pd.DataFrame:
+    """Return one row per (matched row, term), dropping rows with no matches."""
+    df_matched = df[df['matched_terms'].notna()]
+    exploded = df_matched.assign(term=df_matched['matched_terms'].str.split(',')).explode('term')
+    exploded['term'] = exploded['term'].str.strip()
+    return exploded
+
+
+def _term_frequencies(
+    df: pd.DataFrame,
+    keywords: list[str] | None = None
+) -> pd.DataFrame:
+    """Count term frequencies in an already loaded results DataFrame."""
+    term_df = _explode_terms(df)
+
     # Group by term and calculate counts
     term_counts = term_df.groupby('term').agg(
-        unique_papers=('paper_id', 'nunique'),
-        paragraph_count=('paper_id', 'count')
+        unique_papers=('paper_pdf_id', 'nunique'),
+        paragraph_count=('paper_pdf_id', 'count')
     ).reset_index()
-    
+
     # Sort by unique_papers descending
     term_counts = term_counts.sort_values('unique_papers', ascending=False)
-    
+
     # Filter to specific keywords if provided
     if keywords:
         # Convert keywords to lowercase for case-insensitive matching
         keywords_lower = [k.lower() for k in keywords]
         term_counts = term_counts[term_counts['term'].str.lower().isin(keywords_lower)]
-    
+
     return term_counts
+
+
+def count_term_frequencies(
+    results_file: Path,
+    keywords: list[str] | None = None
+) -> pd.DataFrame:
+    """
+    Count the frequency of each matched term in the extraction results.
+
+    Args:
+        results_file: Path to the extraction results (parquet or csv)
+        keywords: Optional list of specific keywords to count. If None, counts all terms.
+
+    Returns:
+        DataFrame with columns: term, unique_papers, paragraph_count, sorted by unique_papers descending
+    """
+    return _term_frequencies(_load_results(results_file), keywords)
 
 
 def filter_by_keywords(
     results_file: Path,
-    keywords: List[str],
-    output_file: Optional[Path] = None
+    keywords: list[str],
+    output_file: Path | None = None
 ) -> pd.DataFrame:
     """
     Filter extraction results to rows containing any of the specified keywords.
-    
+
     Args:
         results_file: Path to the extraction results (parquet or csv)
         keywords: List of keywords to filter by
         output_file: Optional path to save filtered results (parquet or csv)
-    
+
     Returns:
         Filtered DataFrame containing only rows with matching keywords
     """
-    # Read results file
-    if results_file.suffix == '.parquet':
-        df = pd.read_parquet(results_file)
-    else:
-        df = pd.read_csv(results_file)
-    
+    df = _load_results(results_file)
+
     # Filter out rows with no matches
-    df_matched = df[df['matched_terms'].notna()].copy()
-    
-    # Convert keywords to lowercase for case-insensitive matching
-    keywords_lower = [k.lower() for k in keywords]
-    
-    # Filter rows where matched_terms contains any of the keywords
-    def contains_keyword(terms_str):
-        if pd.isna(terms_str):
-            return False
-        terms = [term.strip().lower() for term in terms_str.split(',')]
-        return any(term in keywords_lower for term in terms)
-    
-    filtered_df = df_matched[df_matched['matched_terms'].apply(contains_keyword)]
-    
+    df_matched = df[df['matched_terms'].notna()]
+
+    # Keep rows where any matched term is one of the keywords (case-insensitive)
+    keywords_lower = {k.lower() for k in keywords}
+    exploded = _explode_terms(df_matched)
+    has_keyword = exploded['term'].str.lower().isin(keywords_lower).groupby(level=0).any()
+    filtered_df = df_matched[has_keyword]
+
     # Save to file if output path provided
     if output_file:
         output_file.parent.mkdir(parents=True, exist_ok=True)
@@ -108,21 +96,21 @@ def filter_by_keywords(
         else:
             filtered_df.to_csv(output_file, index=False)
         print(f"✓ Saved filtered results to {output_file}")
-    
+
     return filtered_df
 
 
 def get_term_statistics(
     results_file: Path,
-    keywords: Optional[List[str]] = None
+    keywords: list[str] | None = None
 ) -> dict:
     """
     Get comprehensive statistics about matched terms.
-    
+
     Args:
         results_file: Path to the extraction results (parquet or csv)
         keywords: Optional list of specific keywords to analyze
-    
+
     Returns:
         Dictionary with statistics including:
         - total_papers: total number of papers
@@ -131,15 +119,9 @@ def get_term_statistics(
         - unique_terms: number of unique terms matched
         - term_frequencies: DataFrame of term counts
     """
-    # Read results file
-    if results_file.suffix == '.parquet':
-        df = pd.read_parquet(results_file)
-    else:
-        df = pd.read_csv(results_file)
-    
-    # Get term frequencies
-    term_freq = count_term_frequencies(results_file, keywords)
-    
+    df = _load_results(results_file)
+    term_freq = _term_frequencies(df, keywords)
+
     # Calculate statistics
     stats = {
         'total_papers': df['paper_pdf_id'].nunique(),
@@ -148,5 +130,5 @@ def get_term_statistics(
         'unique_terms': len(term_freq),
         'term_frequencies': term_freq
     }
-    
+
     return stats

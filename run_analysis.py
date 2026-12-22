@@ -28,7 +28,7 @@ def main():
     # Check if results file exists
     if not results_file.exists():
         print(f"Error: Results file not found at {results_file}")
-        print("Please run 'python run_pghd_extraction.py' first.")
+        print("Please run 'uv run python run_pghd_extraction.py' first.")
         return
     
     print("=" * 60)

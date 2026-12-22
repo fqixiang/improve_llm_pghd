@@ -5,6 +5,7 @@ This script converts all PDFs in the disease folders to markdown format
 using the marker package, preserving metadata about disease categories.
 """
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -16,14 +17,29 @@ from pipeline_utils import convert_pdfs_to_markdown
 
 def main():
     """Convert PDFs to markdown."""
-    # Define paths
     project_root = Path(__file__).parent
-    raw_pdf_path = project_root / "data" / "raw" / "PDFs_update"
-    markdown_path = project_root / "data" / "processed" / "markdown"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--input-dir", type=Path,
+        default=project_root / "data" / "raw" / "PDFs_update",
+        help="PDF folder to scan recursively (default: data/raw/PDFs_update).",
+    )
+    parser.add_argument(
+        "--output-dir", type=Path,
+        default=project_root / "data" / "processed" / "markdown",
+        help="Destination for Markdown; existing files are skipped.",
+    )
+    args = parser.parse_args()
+    raw_pdf_path = args.input_dir.resolve()
+    markdown_path = args.output_dir.resolve()
+    if not raw_pdf_path.is_dir():
+        parser.error(f"Input directory does not exist: {raw_pdf_path}")
     
     print("=" * 60)
     print("PDF to Markdown Conversion")
     print("=" * 60)
+    print(f"Input: {raw_pdf_path}")
+    print(f"Output: {markdown_path} (existing files are skipped)")
     
     # Convert PDFs to markdown
     print("\nConverting PDFs to markdown...")
